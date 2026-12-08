@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import type { AgentConfig } from './types.ts';
@@ -57,6 +57,64 @@ function isPositAssistantInstalled(homeDir = home, pathExists: (path: string) =>
   // that haven't launched a current version yet.
   return pathExists(join(homeDir, '.posit/assistant')) || pathExists(join(homeDir, '.positai'));
 }
+
+function mtimeOf(path: string): number {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * DeepexiWorks 桌面端（DSH 版）当前活跃的 DSH home。
+ *
+ * 桌面端的 DSH_HOME 不是 `~/.dsh`，而是按账号/运行形态散落在这几个位置：
+ * - `<AppData>/com.deepexi.deepexiworks[.test]/local-workspace/dsh`  本地工作区
+ * - `<AppData>/com.deepexi.deepexiworks[.test]/accounts/<hash>/dsh`  登录账号
+ * - `<AppData>/com.deepexi.deepexiworks[.test]/signed-out/dsh`       未登录
+ * （`.test` 后缀是测试版，与正式版并存。）
+ *
+ * 「发现 → 已安装技能」只读**活跃**那一个 home 下的 `skills/`，所以必须挑对目录。
+ * 判定依据：正在运行的 host 会在自己的 home 留下 `.desktop-host.lock`，这是唯一
+ * 直接的活跃证据；没有 lock 时按形态权重 + 目录 mtime 兜底。
+ *
+ * 注意：该结果按进程计算一次（CLI 是短生命周期进程）。桌面端切换账号后新 home
+ * 是空的，需要重新执行一次安装。
+ */
+function resolveDshDesktopHome(): string | undefined {
+  const appData = process.env.APPDATA?.trim() || join(home, 'AppData', 'Roaming');
+  const dataDirs = ['com.deepexi.deepexiworks', 'com.deepexi.deepexiworks.test'].map((name) =>
+    join(appData, name)
+  );
+
+  const candidates: { dshHome: string; score: number }[] = [];
+
+  const consider = (dshHome: string, weight: number) => {
+    if (!existsSync(dshHome)) return;
+    const running = existsSync(join(dshHome, '.desktop-host.lock')) ? 1000 : 0;
+    candidates.push({ dshHome, score: running + weight });
+  };
+
+  for (const dataDir of dataDirs) {
+    if (!existsSync(dataDir)) continue;
+    consider(join(dataDir, 'local-workspace', 'dsh'), 100);
+    consider(join(dataDir, 'signed-out', 'dsh'), 10);
+    let accounts: string[] = [];
+    try {
+      accounts = readdirSync(join(dataDir, 'accounts'));
+    } catch {
+      // 无 accounts 目录：该形态下尚未登录过
+    }
+    for (const account of accounts) consider(join(dataDir, 'accounts', account, 'dsh'), 50);
+  }
+
+  if (candidates.length === 0) return undefined;
+  candidates.sort((left, right) => right.score - left.score || mtimeOf(right.dshHome) - mtimeOf(left.dshHome));
+  return candidates[0]!.dshHome;
+}
+
+const dshDesktopHome = resolveDshDesktopHome();
 
 /**
  * Agent 注册表 — 全量对齐上游 vercel-labs/skills（80+ agent），并保留 cn 特有项。
@@ -824,6 +882,10 @@ export const agents: AgentConfig[] = [
   // ── cn 特有项（上游没有，sync-agents 生成时保留） ──
   // WorkBuddy 只扫全局目录 ~/.workbuddy/skills，无项目级；symlink 支持未知，恒用复制。
   { name: 'workbuddy', displayName: 'WorkBuddy', skillsDir: '.workbuddy/skills', globalSkillsDir: join(home, '.workbuddy/skills'), forceCopy: true, detectInstalled: async () => existsSync(join(process.cwd(), '.workbuddy')) || existsSync(join(home, '.workbuddy')) },
+  // DeepexiWorks 桌面端（DSH 版）：只认活跃账号 home 下的 skills/，且该目录必须是**真目录**
+  // （dsh-deepworks-skills 用 lstat 扫描，junction/symlink 会被静默跳过），故恒用复制、
+  // 且只写 agent 目录、不落 ~/.agents/skills —— 省掉一份副本。
+  { name: 'dsh', displayName: 'DeepexiWorks', skillsDir: '.dsh/skills', globalSkillsDir: dshDesktopHome ? join(dshDesktopHome, 'skills') : undefined, forceCopy: true, detectInstalled: async () => dshDesktopHome !== undefined },
   // GitHub Copilot (Workspace)：项目级 .github/skills，与通用 agent github-copilot 不同。
   { name: 'copilot', displayName: 'GitHub Copilot (Workspace)', skillsDir: '.github/skills', globalSkillsDir: undefined, detectInstalled: async () => existsSync(join(process.cwd(), '.github')) },
 ];

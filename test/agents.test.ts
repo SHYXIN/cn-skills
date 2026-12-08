@@ -27,6 +27,17 @@ describe('agent 注册表', () => {
     expect(getAgentConfig('hermes-agent')).toBeDefined();
   });
 
+  it('应包含 dsh（DeepexiWorks 桌面端），且恒用复制模式', () => {
+    const dsh = getAgentConfig('dsh');
+    expect(dsh).toBeDefined();
+    expect(dsh!.displayName).toBe('DeepexiWorks');
+    // 桌面端「已安装技能」用 lstat 扫描，junction/symlink 会被跳过 → 必须复制
+    expect(dsh!.forceCopy).toBe(true);
+    expect(dsh!.skillsDir).toBe('.dsh/skills');
+    // 全局目标随活跃账号 home 变化；不强行断言具体路径，但存在时必须落在 skills/ 下
+    if (dsh!.globalSkillsDir) expect(dsh!.globalSkillsDir.endsWith('skills')).toBe(true);
+  });
+
   it('每个 agent 的 name 唯一', () => {
     const names = agents.map((a) => a.name);
     expect(new Set(names).size).toBe(names.length);

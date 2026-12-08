@@ -41,10 +41,17 @@ ${pc.bold('示例：')}
   cn-skills add gitee:owner/repo
   cn-skills add github:anthropics/skills
   cn-skills add owner/repo --source gitee
+  cn-skills add ./my-skills --agent dsh     # 装到 DeepexiWorks 桌面端
   cn-skills find python          # 从 GitHub 搜索 python 相关 skills
   cn-skills find                 # 浏览热门 skills
   cn-skills list
   cn-skills remove my-skill
+
+${pc.bold('DeepexiWorks 桌面端（DSH 版）：')}
+  ${pc.dim('--agent dsh')} 把技能复制到当前活跃账号的 ${pc.dim('<DSH home>/skills')}，
+  也就是「发现 → 已安装技能」读取的位置。
+  该目录被桌面端用 lstat 扫描，junction/symlink 会被静默跳过，故此目标恒用复制模式。
+  桌面端切换账号后新的 home 是空的，需要重跑一次安装。
 
 ${pc.bold('支持的源格式：')}
   ${pc.dim('·')} owner/repo               shorthand（按配置优先级自动选择源）
