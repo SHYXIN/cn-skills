@@ -922,3 +922,32 @@ export async function detectInstalledAgents(): Promise<AgentConfig[]> {
 export function getAgentConfig(name: string): AgentConfig | undefined {
   return agents.find((a) => a.name === name);
 }
+
+/**
+ * 全局安装时按「全局目录是否可用」拆分 agent 列表。
+ *
+ * 显式 `--agent <name>` 不会走 `detectInstalled`，所以没有全局目录的 agent（例如本机
+ * 未安装 DeepexiWorks 时的 `dsh`，或只有项目级的 `copilot`）会一路传到 installer，
+ * 在那里回退成 `<cwd>/<skillsDir>`，静默在当前目录造出一个脏目录。
+ *
+ * 这里提前把它们摘出来，交由调用方告警并跳过——「目标不存在」不等于「安装失败」。
+ * 项目级安装不做剔除：`.dsh/skills`、`.github/skills` 本来就是合法的项目级落点。
+ */
+export function partitionByGlobalAvailability(
+  list: AgentConfig[],
+  isGlobal: boolean
+): { available: AgentConfig[]; dropped: AgentConfig[] } {
+  if (!isGlobal) return { available: list, dropped: [] };
+  return {
+    available: list.filter((a) => a.globalSkillsDir !== undefined),
+    dropped: list.filter((a) => a.globalSkillsDir === undefined),
+  };
+}
+
+/** 全局目录缺失时的补充提示（按 agent 给出可执行的下一步） */
+export function globalDirMissingHint(agent: AgentConfig): string {
+  if (agent.name === 'dsh') {
+    return '未检测到 DeepexiWorks（装好桌面端并启动一次后重跑即可）';
+  }
+  return `${agent.displayName} 没有全局 skills 目录（该 agent 只支持项目级安装）`;
+}

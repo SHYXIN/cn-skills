@@ -1,7 +1,7 @@
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
 import { removeSkill } from '../installer.ts';
-import { detectInstalledAgents, getAgentConfig } from '../agents.ts';
+import { detectInstalledAgents, getAgentConfig, globalDirMissingHint } from '../agents.ts';
 import { getCnSkillLockPath, type SkillLockFile } from '../skill-lock.ts';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -56,6 +56,13 @@ export async function runRemove(args: string[], options: RemoveOptions): Promise
   for (const agentInfo of targetAgents) {
     const agentConfig = getAgentConfig(agentInfo.name);
     if (!agentConfig) continue;
+
+    // 全局目录不可用（如本机未装 DeepexiWorks）时不能回退到 <cwd>/<skillsDir>，
+    // 否则会去删当前目录里同名项目级目录。跳过并说明。
+    if ((options.global || false) && agentConfig.globalSkillsDir === undefined) {
+      p.log.warn(`⊘ ${agentConfig.displayName}：${globalDirMissingHint(agentConfig)}`);
+      continue;
+    }
 
     const success = await removeSkill(skillName, agentConfig, options.global || false);
     if (success) {

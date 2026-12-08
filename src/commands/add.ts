@@ -4,7 +4,7 @@ import { parseSource, resolveShorthand, registerGitlabHosts } from '../source-pa
 import { cloneRepo, copyLocalDir, cleanupTempDir, GitCloneError } from '../git.ts';
 import { discoverSkills, getSkillDisplayName, getSkillCategory } from '../skills.ts';
 import { installSkillForAgent, sanitizeName, type InstallResult } from '../installer.ts';
-import { detectInstalledAgents, getAgentConfig, agents, getUniversalAgents, getNonUniversalAgents } from '../agents.ts';
+import { detectInstalledAgents, getAgentConfig, agents, getUniversalAgents, getNonUniversalAgents, partitionByGlobalAvailability, globalDirMissingHint } from '../agents.ts';
 import { loadConfig } from '../config.ts';
 import { writeLockEntry } from '../skill-lock.ts';
 import type { Skill, AgentConfig } from '../types.ts';
@@ -258,6 +258,22 @@ export async function runAdd(args: string[], options: AddOptions): Promise<void>
       process.exit(0);
     }
     isGlobal = scopeChoice === 'global';
+  }
+
+  // ── 7.5 全局安装：剔除全局目录不可用的 agent ──
+  // 「目标不存在」不等于「安装失败」：跳过并告警，其余 agent 照装、退出码保持 0，
+  // 否则调用方的 `set -e` 脚本会因为一个新机器上还没装的 agent 整体中断。
+  const partitioned = partitionByGlobalAvailability(targetAgents, isGlobal);
+  if (partitioned.dropped.length > 0) {
+    for (const droppedAgent of partitioned.dropped) {
+      p.log.warn(`⊘ ${pc.bold(droppedAgent.displayName)}：${globalDirMissingHint(droppedAgent)}`);
+    }
+    targetAgents = partitioned.available;
+    if (targetAgents.length === 0) {
+      p.log.error('指定的 agent 全局安装位置均不可用');
+      await cleanupTempDir(tempDir);
+      process.exit(1);
+    }
   }
 
   // ── 8. 选择安装方式（symlink / copy） ──

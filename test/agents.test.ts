@@ -6,7 +6,10 @@ import {
   getAgentConfig,
   getUniversalAgents,
   getNonUniversalAgents,
+  partitionByGlobalAvailability,
+  globalDirMissingHint,
 } from '../src/agents.ts';
+import type { AgentConfig } from '../src/types.ts';
 
 describe('agent 注册表', () => {
   it('应包含 codebuddy（回归：曾缺失导致 --agent codebuddy 被静默丢弃）', () => {
@@ -74,5 +77,35 @@ describe('agent 注册表', () => {
       expect(a.skillsDir).toBe('.agents/skills');
       expect(a.showInUniversalList).not.toBe(false);
     }
+  });
+});
+
+describe('全局目录可用性拆分', () => {
+  const fake = (name: string, globalSkillsDir?: string): AgentConfig => ({
+    name,
+    displayName: name,
+    skillsDir: `.${name}/skills`,
+    globalSkillsDir,
+    detectInstalled: async () => true,
+  });
+
+  it('全局安装时剔除没有全局目录的 agent（避免回退到 cwd 建脏目录）', () => {
+    const { available, dropped } = partitionByGlobalAvailability(
+      [fake('ok', '/x/skills'), fake('no-global')],
+      true
+    );
+    expect(available.map((a) => a.name)).toEqual(['ok']);
+    expect(dropped.map((a) => a.name)).toEqual(['no-global']);
+  });
+
+  it('项目级安装不做剔除', () => {
+    const { available, dropped } = partitionByGlobalAvailability([fake('no-global')], false);
+    expect(available).toHaveLength(1);
+    expect(dropped).toHaveLength(0);
+  });
+
+  it('全局目录缺失时的提示可执行（dsh 指回 DeepexiWorks）', () => {
+    expect(globalDirMissingHint(fake('dsh'))).toContain('DeepexiWorks');
+    expect(globalDirMissingHint(fake('copilot'))).toContain('项目级');
   });
 });
